@@ -1,0 +1,16 @@
+# Override: Jicofo starts the multitrack recording itself and Prosody reports the
+# participant names, so no bot joins the call. Run the controller without XMPP_JID
+# (it then only finalizes recordings):
+#   docker compose -f docker-compose.yml -f docker-compose.jicofo-driven.yml up -d
+#   XMPP_JID= docker compose -f ffmpeg-recorder.yml up -d
+services:
+    prosody:
+        volumes:
+            - ./prosody/mod_multitrack_autorecord.lua:/prosody-plugins-custom/mod_multitrack_autorecord.lua:ro
+            - ./prosody/mod_multitrack_participants.lua:/prosody-plugins-custom/mod_multitrack_participants.lua:ro
+        environment:
+            - XMPP_MUC_MODULES=multitrack_autorecord,multitrack_participants
+            - RECORDER_API_SECRET
+    jicofo:
+        environment:
+            - JICOFO_TRANSCRIPTION_URL_TEMPLATE=ws://recorder:8989/record/{{MEETING_ID}}

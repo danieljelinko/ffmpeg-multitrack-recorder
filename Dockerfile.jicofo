@@ -3,3 +3,9 @@ FROM jitsi/jicofo:stable-11031
 # Fix trusted-domains bug that causes XmppStringprepException
 # This bug causes "empty string" errors in XMPP authentication
 RUN sed -i 's/^      trusted-domains/      # trusted-domains/g' /defaults/jicofo.conf
+
+# Optional Jicofo-driven recording: appended to the config template, active only when
+# JICOFO_TRANSCRIPTION_URL_TEMPLATE is set (a custom-jicofo.conf bind mount cannot be
+# read-only: the image's init chowns /config).
+COPY jicofo/transcription.conf.tpl /tmp/transcription.conf.tpl
+RUN cat /tmp/transcription.conf.tpl >> /defaults/jicofo.conf && rm /tmp/transcription.conf.tpl

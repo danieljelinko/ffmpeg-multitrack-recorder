@@ -27,6 +27,16 @@ up-video:
     docker compose -f ffmpeg-recorder.yml up -d --build
     @echo "→ audio+video stack up. Ensure RECORD_VIDEO=true in .env"
 
+# Bring up the AUDIO stack with Jicofo-driven recording: no bot joins calls; Prosody reports names
+up-jicofo:
+    docker compose -f docker-compose.yml -f docker-compose.jicofo-driven.yml up -d --build
+    XMPP_JID= XMPP_COMPONENT_JID= docker compose -f ffmpeg-recorder.yml up -d --build
+    @echo "→ jicofo-driven stack up. Prove it: just evidence jicofo"
+
+# Record one 2-participant call and assert the result on disk:  just evidence [bot|jicofo]
+evidence MODE="bot":
+    EVIDENCE_MODE={{MODE}} tests/.venv/bin/python evidence/drive_evidence.py > evidence/last_run.log 2>&1; rc=$?; grep -E '^(PASS|FAIL|[0-9]+ failure)' evidence/last_run.log; exit $rc
+
 # (Re)build the controller image only
 build:
     docker compose -f ffmpeg-recorder.yml build

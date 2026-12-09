@@ -3,11 +3,12 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Header, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Header, Request
 from fastapi.responses import JSONResponse
 import asyncio
 
 from xmpp_client import create_xmpp_bot_from_env, XMPPBot
+from recording_finalize import RecordingFinalizer, build_rec_from_meeting_event, wait_for_settled_mka
 
 EXPECTED_SECRET = os.environ.get("RECORDER_API_SECRET")
 XMPP_ENABLED = bool(os.environ.get("XMPP_JID") or os.environ.get("XMPP_COMPONENT_JID"))
@@ -99,6 +100,26 @@ async def health(request: Request):
         "auto_recording": auto_rec_status,
         "brewery_muc": BRIDGE_MUC,
     }
+
+
+def finalize_meeting(rec: dict):
+    "Finalize the recording Jicofo started for a meeting, once the recorder has finished writing it."
+    log = lambda msg: print(f"[FINALIZE] {msg}")
+    uid, gid = os.environ.get("HOST_UID"), os.environ.get("HOST_GID")
+    if not wait_for_settled_mka(Path(RECORDINGS_DIR) / rec["meeting_id"], timeout=30, interval=1):
+        return log(f"No recording found for meeting {rec['meeting_id']} (room {rec['room_short']})")
+    RecordingFinalizer(RECORDINGS_DIR, record_video=False, host_uid=int(uid) if uid else None,
+                       host_gid=int(gid) if gid else None, logger=log).write_recording_metadata(rec)
+
+
+@app.post("/api/events/meeting-ended")
+async def api_meeting_ended(request: Request, background_tasks: BackgroundTasks,
+                            x_auth_token: str | None = Header(default=None)):
+    """Prosody reports a closed room and who was in it (Jicofo-driven recording, no bot in the call)."""
+    check_secret(x_auth_token)
+    rec = build_rec_from_meeting_event(await request.json())
+    background_tasks.add_task(finalize_meeting, rec)
+    return {"status": "accepted", "meeting_id": rec["meeting_id"]}
 
 
 @app.post("/api/record/start")

@@ -1,0 +1,25 @@
+## Take H — controller health
+PASS  H1 /health status == ok
+PASS  H2 /health xmpp.connected == true
+PASS  H3 /health auto_recording.enabled == true
+## Take R — 2-participant call in room evidence-261203-0918
+auto-recording active after 18s
+PASS  R1 /health shows an active recording during the call
+PASS  R2 /health lists room evidence-261203-0918
+PASS  R3 recording stops when participants leave
+PASS  R4 exactly one new finalized dir named after the room (got ['261203_081845_evidence-261203-0918_21fab49e-ec9a-4d7a-b250-d46f6eaa87ab'])
+recording dir: recordings/261203_081845_evidence-261203-0918_21fab49e-ec9a-4d7a-b250-d46f6eaa87ab
+PASS  R5 recording.mka exists and is non-empty
+PASS  R6 every audio stream is Opus
+PASS  R7 audio tracks == participants (2 == 2)
+PASS  R8 track titles '<endpoint> - <name>' name the participants ['833cac86 - Bob', '1d121a64 - Alice']
+PASS  R9.0 track 0 carries audio, not silence (mean_volume -5.0 dB)
+PASS  R9.1 track 1 carries audio, not silence (mean_volume -5.0 dB)
+PASS  R10 metadata.json names both participants
+PASS  R10b every track's endpoint id is in metadata.json participants
+PASS  R11 dir owned by host user (1000:1000)
+## Take M — mixdown to one combined track
+PASS  M1 just mixdown succeeds on host without sudo
+PASS  M2 mixdown.opus has exactly 1 audio stream
+
+0 failure(s)

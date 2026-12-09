@@ -2,7 +2,6 @@ import asyncio
 import json
 import logging
 import os
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, Optional, Callable, List
@@ -16,8 +15,7 @@ from aiortc.contrib.media import MediaBlackhole
 
 from xmpp_config import XMPPSettings, load_xmpp_settings
 from jingle_sdp import jingle_to_sdp, sdp_to_jingle_accept, extract_ssrcs_from_jingle
-from fs_ownership import chown_tree_to_host
-from recording_dirs import consolidate_recording_dir
+from recording_finalize import RecordingFinalizer
 
 
 class XMPPBot(ClientXMPP):
@@ -69,6 +67,7 @@ class XMPPBot(ClientXMPP):
         _uid, _gid = os.getenv("HOST_UID"), os.getenv("HOST_GID")
         self.host_uid = int(_uid) if _uid else None  # chown finished recordings back to host user
         self.host_gid = int(_gid) if _gid else None
+        self.finalizer = RecordingFinalizer(self.recordings_dir, self.record_video, self.host_uid, self.host_gid, self.logger)
         self.auto_recording_enabled = os.getenv("ENABLE_AUTO_RECORDING", "0") in ("1", "true", "yes")
         self.poll_interval = int(os.getenv("POLL_INTERVAL", "5"))
 
@@ -1384,152 +1383,7 @@ class XMPPBot(ClientXMPP):
             # Write metadata
             self._write_recording_metadata(rec)
 
-    def _rename_mka_tracks(self, rec_dir: Path, snapshot: dict[str, dict]):
-        """Rename MKA track titles from 'endpoint_id-ssrc' to 'endpoint_id - display_name'.
-
-        Uses ffprobe to read existing track titles, maps endpoint IDs to display
-        names from the participant snapshot, then remuxes with ffmpeg.
-        """
-        mka_files = list(rec_dir.glob("*.mka"))
-        if not mka_files:
-            self.logger(f"[AUTO-REC] No MKA file found in {rec_dir}, skipping track rename")
-            return
-
-        mka_path = mka_files[0]
-        try:
-            # Probe streams to get current track titles
-            probe = subprocess.run(
-                ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", str(mka_path)],
-                capture_output=True, text=True, timeout=10
-            )
-            if probe.returncode != 0:
-                self.logger(f"[AUTO-REC] ffprobe failed: {probe.stderr}")
-                return
-
-            streams = json.loads(probe.stdout).get("streams", [])
-            if not streams:
-                self.logger("[AUTO-REC] No streams found in MKA")
-                return
-
-            # Build endpoint_id -> display_name map from snapshot
-            ep_to_name: dict[str, str] = {}
-            for endpoint_id, pdata in snapshot.items():
-                display = pdata.get("display_name") or endpoint_id
-                ep_to_name[endpoint_id] = display
-
-            # Build ffmpeg metadata args: map each stream title
-            metadata_args: list[str] = []
-            for idx, stream in enumerate(streams):
-                title = stream.get("tags", {}).get("title", "")
-                # Title format from recorder: "endpoint_id-ssrc_number"
-                ep_id = title.split("-")[0] if "-" in title else title
-                if ep_id in ep_to_name:
-                    new_title = f"{ep_id} - {ep_to_name[ep_id]}"
-                else:
-                    new_title = title  # keep original if no match
-                metadata_args += [f"-metadata:s:{idx}", f"title={new_title}"]
-
-            if not metadata_args:
-                return
-
-            # Remux with new metadata (copy all codecs)
-            # -map 0 is REQUIRED to include ALL streams; ffmpeg defaults to 1 stream per type
-            tmp_path = mka_path.with_suffix(".tmp.mka")
-            cmd = ["ffmpeg", "-y", "-i", str(mka_path), "-map", "0", "-c", "copy"] + metadata_args + [str(tmp_path)]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-            if result.returncode != 0:
-                self.logger(f"[AUTO-REC] ffmpeg remux failed: {result.stderr[:300]}")
-                if tmp_path.exists():
-                    tmp_path.unlink()
-                return
-
-            # Replace original with remuxed file
-            tmp_path.replace(mka_path)
-            self.logger(f"[AUTO-REC] Renamed {len(streams)} MKA tracks with participant names")
-
-        except Exception as e:
-            self.logger(f"[AUTO-REC] Track rename error: {e}")
-
-    def _write_recording_metadata(self, rec: dict[str, Any]):
-        """Write metadata.json alongside the recording MKA file.
-
-        MUC nick = JVB endpoint ID, so participants_snapshot keys are endpoint IDs
-        that directly correspond to MKA track tags.
-        """
-        meeting_id = rec["meeting_id"]
-        room_short = rec["room_short"]
-        recorder_dir_id = rec.get("recorder_dir_id") or meeting_id  # dir identity (see recording_dirs)
-
-        # Use accumulated snapshot (nick = endpoint_id -> participant data)
-        snapshot = rec.get("participants_snapshot", {})
-
-        # Build participants dict keyed by "endpoint_id - display_name" for readability
-        participants = {}
-        for endpoint_id, pdata in snapshot.items():
-            display_name = pdata.get("display_name") or endpoint_id
-            channel_name = f"{endpoint_id} - {display_name}"
-            participants[channel_name] = {
-                "endpoint_id": endpoint_id,
-                "display_name": display_name,
-                "stats_id": pdata.get("stats_id", ""),
-                "jid": pdata.get("jid", ""),
-                "joined_at": pdata.get("joined_at", ""),
-            }
-
-        metadata = {
-            "meeting_id": meeting_id,
-            "room": room_short,
-            "started_at": rec.get("started_at"),
-            "ended_at": datetime.now(timezone.utc).isoformat(),
-            "record_video": self.record_video,
-            "video_recording": rec.get("video_recording", False),
-            "video_started_at": rec.get("video_started_at"),
-            "participants": participants,
-        }
-
-        # Consolidate the split audio/video dirs into one (the recorder diverts the
-        # MKA to {id}-1 when the video recorder already created {id} — see recording_dirs).
-        rec_dir = consolidate_recording_dir(Path(self.recordings_dir), recorder_dir_id)
-
-        # Write metadata
-        meta_path = rec_dir / "metadata.json"
-        try:
-            meta_path.write_text(json.dumps(metadata, indent=2))
-            self.logger(f"[AUTO-REC] Wrote metadata to {meta_path}")
-        except Exception as e:
-            self.logger(f"[AUTO-REC] Failed to write metadata: {e}")
-
-        # Post-process MKA: rename tracks to "endpoint_id - display_name"
-        self._rename_mka_tracks(rec_dir, snapshot)
-
-        # Rename directory to {yymmdd_hhmmss}_{room}_{meetingId}
-        final_dir = rec_dir
-        try:
-            started = rec.get("started_at", "")
-            if started:
-                ts = datetime.fromisoformat(started).strftime("%y%m%d_%H%M%S")
-            else:
-                ts = datetime.now(timezone.utc).strftime("%y%m%d_%H%M%S")
-            new_name = f"{ts}_{room_short}_{recorder_dir_id}"
-            new_dir = rec_dir.parent / new_name
-            if not new_dir.exists():
-                rec_dir.rename(new_dir)
-                final_dir = new_dir
-                self.logger(f"[AUTO-REC] Renamed recording dir to {new_name}")
-        except Exception as e:
-            self.logger(f"[AUTO-REC] Failed to rename recording dir: {e}")
-
-        # Hand the finished dir to the host user (recorder/controller write it as root)
-        self._chown_recording_dir(final_dir)
-
-    def _chown_recording_dir(self, rec_dir: Path):
-        "Recursively chown a finished recording dir to HOST_UID:HOST_GID. No-op unless running as root with both set."
-        is_root = getattr(os, "geteuid", lambda: -1)() == 0
-        try:
-            n = chown_tree_to_host(rec_dir, self.host_uid, self.host_gid, is_root)
-            if n: self.logger(f"[AUTO-REC] chowned {n} paths in {rec_dir} to {self.host_uid}:{self.host_gid}")
-        except OSError as e:
-            self.logger(f"[AUTO-REC] chown of {rec_dir} failed: {e}")
+    def _write_recording_metadata(self, rec: dict[str, Any]): self.finalizer.write_recording_metadata(rec)
 
 
 def create_xmpp_bot_from_env(logger: Optional[Callable[[str], None]] = None) -> XMPPBot:
