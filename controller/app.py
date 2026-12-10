@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 import asyncio
 
 from xmpp_client import create_xmpp_bot_from_env, XMPPBot
-from recording_finalize import RecordingFinalizer, build_rec_from_meeting_event, wait_for_settled_mka
+from recording_finalize import RecordingFinalizer, build_rec_from_meeting_event, wait_for_settled_mkas
 
 EXPECTED_SECRET = os.environ.get("RECORDER_API_SECRET")
 XMPP_ENABLED = bool(os.environ.get("XMPP_JID") or os.environ.get("XMPP_COMPONENT_JID"))
@@ -106,7 +106,7 @@ def finalize_meeting(rec: dict):
     "Finalize the recording Jicofo started for a meeting, once the recorder has finished writing it."
     log = lambda msg: print(f"[FINALIZE] {msg}")
     uid, gid = os.environ.get("HOST_UID"), os.environ.get("HOST_GID")
-    if not wait_for_settled_mka(Path(RECORDINGS_DIR) / rec["meeting_id"], timeout=30, interval=1):
+    if not wait_for_settled_mkas(Path(RECORDINGS_DIR), rec["meeting_id"], timeout=30, interval=1):
         return log(f"No recording found for meeting {rec['meeting_id']} (room {rec['room_short']})")
     RecordingFinalizer(RECORDINGS_DIR, record_video=False, host_uid=int(uid) if uid else None,
                        host_gid=int(gid) if gid else None, logger=log).write_recording_metadata(rec)

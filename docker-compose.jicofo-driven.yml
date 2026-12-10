@@ -4,6 +4,14 @@
 #   docker compose -f docker-compose.yml -f docker-compose.jicofo-driven.yml up -d
 #   XMPP_JID= docker compose -f ffmpeg-recorder.yml up -d
 services:
+    web:
+        environment:
+            # Shows the host the recording controls; with asyncTranscription set on the room they
+            # flip recording.isTranscribingEnabled, which starts/stops Jicofo's recorder connect.
+            - ENABLE_RECORDING=1
+            - ENABLE_TRANSCRIPTIONS=1
+        volumes:
+            - ./web/custom-config.jicofo-driven.js:/config/custom-config.js:ro
     prosody:
         volumes:
             - ./prosody/mod_multitrack_autorecord.lua:/prosody-plugins-custom/mod_multitrack_autorecord.lua:ro
