@@ -11,3 +11,5 @@ config.startWithAudioMuted = false;
 // connect. Only our audio recorder exists here (no Jibri): video and local recording stay off.
 config.localRecording = { disable: true };
 config.recordings = { recordAudioAndVideo: false };
+// Tell people they are recorded, and how to opt out (prosody/mod_multitrack_participants.lua).
+config.noticeMessage = 'This call is recorded. Type /norecord in the chat to keep your voice out of it.';

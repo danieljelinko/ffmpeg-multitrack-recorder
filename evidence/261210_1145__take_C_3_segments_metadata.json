@@ -1,0 +1,18 @@
+{
+ "participants": [
+  "d0a3d062 - Guest",
+  "7880a62d - Host"
+ ],
+ "segments": [
+  {
+   "file": "recording.mka",
+   "duration_s": 24.065,
+   "ended_at": "2026-12-10T11:34:21.307074+00:00"
+  },
+  {
+   "file": "recording-2.mka",
+   "duration_s": 18.06,
+   "ended_at": "2026-12-10T11:34:50.466186+00:00"
+  }
+ ]
+}

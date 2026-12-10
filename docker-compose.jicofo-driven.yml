@@ -11,7 +11,7 @@ services:
             - ENABLE_RECORDING=1
             - ENABLE_TRANSCRIPTIONS=1
         volumes:
-            - ./web/custom-config.jicofo-driven.js:/usr/share/jitsi-meet/custom-config.js:ro
+            - ./web/custom-config.jicofo-driven.js:/config/custom-config.js:ro
     prosody:
         volumes:
             - ./prosody/mod_multitrack_autorecord.lua:/prosody-plugins-custom/mod_multitrack_autorecord.lua:ro

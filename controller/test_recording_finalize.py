@@ -129,3 +129,55 @@ def test_wait_for_settled_mkas_covers_restart_segments(make_recording):
 
     # Then it is reported settled
     assert settled is True
+
+
+def test_build_rec_marks_opted_out_participant_when_event_flags_them():
+    # Given Bob typed /norecord during the call
+    event = make_event([{"endpoint_id": "fe0e0ec4", "display_name": "Alice"},
+                        {"endpoint_id": "63b70d61", "display_name": "Bob", "opt_out": True}])
+
+    # When the event becomes a recording record
+    rec = build_rec_from_meeting_event(event)
+
+    # Then only Bob carries the opt-out
+    assert [p.get("opt_out", False) for p in rec["participants_snapshot"].values()] == [False, True]
+
+
+def test_finalize_drops_opted_out_track_and_name_when_participant_opted_out(make_recording):
+    # Given a 2-person recording where Bob opted out
+    root = make_recording(MEETING_ID, ["fe0e0ec4-1", "63b70d61-2"])
+    rec = build_rec_from_meeting_event(make_event([{"endpoint_id": "fe0e0ec4", "display_name": "Alice"},
+                                                   {"endpoint_id": "63b70d61", "display_name": "Bob", "opt_out": True}]))
+    finalizer = RecordingFinalizer(recordings_dir=str(root), record_video=False, host_uid=None, host_gid=None,
+                                   logger=lambda msg: None)
+
+    # When the recording is finalized
+    finalizer.write_recording_metadata(rec)
+
+    # Then only Alice's track remains, Bob's name is nowhere in metadata, and the opt-out is counted
+    final = root / f"261209_161440_weekly_{MEETING_ID}"
+    assert read_titles(final / "recording.mka") == ["fe0e0ec4 - Alice"]
+    meta_text = (final / "metadata.json").read_text()
+    assert "Bob" not in meta_text and "63b70d61" not in meta_text
+    assert json.loads(meta_text)["opted_out_count"] == 1
+
+
+def test_finalize_removes_segment_when_only_opted_out_people_spoke_in_it(make_recording):
+    # Given a restart segment that holds only Bob's track, and Bob opted out
+    root = make_recording(MEETING_ID, ["fe0e0ec4-1", "63b70d61-2"])
+    seg2 = root / f"{MEETING_ID}-1"
+    seg2.mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-t", "1", "-i", "sine=frequency=880",
+                    "-metadata:s:0", "title=63b70d61-3", "-c:a", "libopus", str(seg2 / "recording.mka")], check=True)
+    rec = build_rec_from_meeting_event(make_event([{"endpoint_id": "fe0e0ec4", "display_name": "Alice"},
+                                                   {"endpoint_id": "63b70d61", "display_name": "Bob", "opt_out": True}]))
+    finalizer = RecordingFinalizer(recordings_dir=str(root), record_video=False, host_uid=None, host_gid=None,
+                                   logger=lambda msg: None)
+
+    # When the recording is finalized
+    finalizer.write_recording_metadata(rec)
+
+    # Then the Bob-only segment is gone from disk and from metadata
+    final = root / f"261209_161440_weekly_{MEETING_ID}"
+    assert sorted(f.name for f in final.glob("*.mka")) == ["recording.mka"]
+    assert [s["file"] for s in json.loads((final / "metadata.json").read_text())["segments"]] == ["recording.mka"]

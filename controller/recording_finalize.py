@@ -18,7 +18,8 @@ from recording_dirs import consolidate_recording_dir
 def build_rec_from_meeting_event(event: dict[str, Any]) -> dict[str, Any]:  # Prosody's meeting-ended payload
     "Turn Prosody's meeting-ended event into the recording record `RecordingFinalizer.write_recording_metadata` takes."
     snapshot = {p["endpoint_id"]: {"display_name": p.get("display_name"), "stats_id": p.get("stats_id", ""),
-                                   "jid": p.get("jid", ""), "joined_at": p.get("joined_at", "")}
+                                   "jid": p.get("jid", ""), "joined_at": p.get("joined_at", ""),
+                                   "opt_out": bool(p.get("opt_out"))}  # typed /norecord: track and name are dropped
                 for p in event.get("participants") or []}
     return {"meeting_id": event["meeting_id"], "room_short": event["room"], "started_at": event.get("started_at"),
             "participants_snapshot": snapshot}
@@ -95,25 +96,29 @@ class RecordingFinalizer:
                 display = pdata.get("display_name") or endpoint_id
                 ep_to_name[endpoint_id] = display
 
-            # Build ffmpeg metadata args: map each stream title
+            opted_out = {ep for ep, pdata in snapshot.items() if pdata.get("opt_out")}
+
+            # Map each kept stream (explicit -map per stream: ffmpeg defaults to 1 stream per type)
+            # and title it; a stream of someone who opted out is left out of the remux.
+            map_args: list[str] = []
             metadata_args: list[str] = []
             for idx, stream in enumerate(streams):
                 title = stream.get("tags", {}).get("title", "")
                 # Title format from recorder: "endpoint_id-ssrc_number"
                 ep_id = title.split("-")[0] if "-" in title else title
-                if ep_id in ep_to_name:
-                    new_title = f"{ep_id} - {ep_to_name[ep_id]}"
-                else:
-                    new_title = title  # keep original if no match
-                metadata_args += [f"-metadata:s:{idx}", f"title={new_title}"]
+                if ep_id in opted_out: continue
+                new_title = f"{ep_id} - {ep_to_name[ep_id]}" if ep_id in ep_to_name else title  # keep original if no match
+                metadata_args += [f"-metadata:s:{len(map_args) // 2}", f"title={new_title}"]
+                map_args += ["-map", f"0:{idx}"]
 
-            if not metadata_args:
+            if not map_args:
+                mka_path.unlink()
+                self.logger(f"[AUTO-REC] Removed {mka_path.name}: only opted-out participants were in it")
                 return
 
             # Remux with new metadata (copy all codecs)
-            # -map 0 is REQUIRED to include ALL streams; ffmpeg defaults to 1 stream per type
             tmp_path = mka_path.with_suffix(".tmp.mka")
-            cmd = ["ffmpeg", "-y", "-i", str(mka_path), "-map", "0", "-c", "copy"] + metadata_args + [str(tmp_path)]
+            cmd = ["ffmpeg", "-y", "-i", str(mka_path)] + map_args + ["-c", "copy"] + metadata_args + [str(tmp_path)]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             if result.returncode != 0:
                 self.logger(f"[AUTO-REC] ffmpeg remux failed: {result.stderr[:300]}")
@@ -123,7 +128,8 @@ class RecordingFinalizer:
 
             # Replace original with remuxed file
             tmp_path.replace(mka_path)
-            self.logger(f"[AUTO-REC] Renamed {len(streams)} MKA tracks with participant names")
+            self.logger(f"[AUTO-REC] Renamed {len(map_args) // 2} MKA tracks with participant names"
+                        + (f", dropped {len(streams) - len(map_args) // 2} opted-out" if len(map_args) // 2 < len(streams) else ""))
 
         except Exception as e:
             self.logger(f"[AUTO-REC] Track rename error: {e}")
@@ -144,6 +150,7 @@ class RecordingFinalizer:
         # Build participants dict keyed by "endpoint_id - display_name" for readability
         participants = {}
         for endpoint_id, pdata in snapshot.items():
+            if pdata.get("opt_out"): continue  # no name, no id: only counted below
             display_name = pdata.get("display_name") or endpoint_id
             channel_name = f"{endpoint_id} - {display_name}"
             participants[channel_name] = {
@@ -163,12 +170,17 @@ class RecordingFinalizer:
             "video_recording": rec.get("video_recording", False),
             "video_started_at": rec.get("video_started_at"),
             "participants": participants,
+            "opted_out_count": sum(1 for p in snapshot.values() if p.get("opt_out")),
         }
 
         # Consolidate the split audio/video dirs into one (the recorder diverts the
         # MKA to {id}-1 when the video recorder already created {id} — see recording_dirs).
         rec_dir = consolidate_recording_dir(Path(self.recordings_dir), recorder_dir_id)
-        metadata["segments"] = list_segments(rec_dir)  # >1 when the host stopped and restarted recording
+        segments = list_segments(rec_dir)  # >1 when the host stopped and restarted recording
+
+        # Post-process MKA: rename tracks to "endpoint_id - display_name", drop opted-out tracks
+        self.rename_mka_tracks(rec_dir, snapshot)
+        metadata["segments"] = [seg for seg in segments if (rec_dir / seg["file"]).exists()]
 
         # Write metadata
         meta_path = rec_dir / "metadata.json"
@@ -177,9 +189,6 @@ class RecordingFinalizer:
             self.logger(f"[AUTO-REC] Wrote metadata to {meta_path}")
         except Exception as e:
             self.logger(f"[AUTO-REC] Failed to write metadata: {e}")
-
-        # Post-process MKA: rename tracks to "endpoint_id - display_name"
-        self.rename_mka_tracks(rec_dir, snapshot)
 
         # Rename directory to {yymmdd_hhmmss}_{room}_{meetingId}
         final_dir = rec_dir

@@ -1,0 +1,12 @@
+$ ffprobe recordings/261210_114505_evidence-261210-1145_f12a8bd0-2a57-4b2a-95f8-6614c1cbb8a0/recording.mka
+index=0
+codec_name=opus
+sample_rate=48000
+channels=2
+TAG:title=1bfae946 - Alice
+index=1
+codec_name=opus
+sample_rate=48000
+channels=2
+TAG:title=af755159 - Bob
+duration=31.173000
