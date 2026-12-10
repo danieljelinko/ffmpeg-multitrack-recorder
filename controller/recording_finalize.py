@@ -24,18 +24,32 @@ def build_rec_from_meeting_event(event: dict[str, Any]) -> dict[str, Any]:  # Pr
             "participants_snapshot": snapshot}
 
 
-def wait_for_settled_mka(rec_dir: Path,     # the recorder's dir for one meeting
-                         timeout: float,    # seconds before giving up
-                         interval: float) -> bool:  # seconds between two looks at the file size
-    "True once `rec_dir` holds an MKA whose size is the same on two looks `interval` apart; False after `timeout`."
+def wait_for_settled_mkas(recordings_dir: Path,  # parent of the recorder's per-meeting dirs
+                          dir_id: str,           # meeting id: dirs {dir_id} and restart segments {dir_id}-N
+                          timeout: float,        # seconds before giving up
+                          interval: float) -> bool:  # seconds between two looks at the sizes
+    "True once this meeting's MKAs exist and their total size is the same on two looks `interval` apart; False after `timeout`."
     deadline, last = time.monotonic() + timeout, None
     while time.monotonic() < deadline:
-        mka = next(iter(rec_dir.glob("*.mka")), None)
-        size = mka.stat().st_size if mka else None
+        size = sum(f.stat().st_size for f in recordings_dir.glob(f"{dir_id}*/*.mka"))
         if size and size == last: return True
         last = size
         time.sleep(interval)
     return False
+
+
+def part_number(mka: Path) -> int: return int(mka.stem.removeprefix("recording-")) if mka.stem.startswith("recording-") else 1
+
+
+def list_segments(rec_dir: Path) -> list[dict[str, Any]]:  # dir holding recording.mka, recording-2.mka…
+    "Each segment's file, duration and end time, in recording order (read before any remux rewrites the files)."
+    segments = []
+    for mka in sorted(rec_dir.glob("recording*.mka"), key=part_number):
+        out = subprocess.run(["ffprobe", "-v", "quiet", "-show_entries", "format=duration", "-of", "csv=p=0", str(mka)],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+        segments.append({"file": mka.name, "duration_s": round(float(out), 3) if out else None,
+                         "ended_at": datetime.fromtimestamp(mka.stat().st_mtime, timezone.utc).isoformat()})
+    return segments
 
 
 class RecordingFinalizer:
@@ -52,12 +66,14 @@ class RecordingFinalizer:
         Uses ffprobe to read existing track titles, maps endpoint IDs to display
         names from the participant snapshot, then remuxes with ffmpeg.
         """
-        mka_files = list(rec_dir.glob("*.mka"))
+        mka_files = sorted(rec_dir.glob("recording*.mka"), key=part_number)
         if not mka_files:
             self.logger(f"[AUTO-REC] No MKA file found in {rec_dir}, skipping track rename")
             return
+        for mka_path in mka_files: self.rename_tracks_in(mka_path, snapshot)
 
-        mka_path = mka_files[0]
+    def rename_tracks_in(self, mka_path: Path, snapshot: dict[str, dict]):
+        "Rename one MKA's track titles (one segment of a recording)."
         try:
             # Probe streams to get current track titles
             probe = subprocess.run(
@@ -152,6 +168,7 @@ class RecordingFinalizer:
         # Consolidate the split audio/video dirs into one (the recorder diverts the
         # MKA to {id}-1 when the video recorder already created {id} — see recording_dirs).
         rec_dir = consolidate_recording_dir(Path(self.recordings_dir), recorder_dir_id)
+        metadata["segments"] = list_segments(rec_dir)  # >1 when the host stopped and restarted recording
 
         # Write metadata
         meta_path = rec_dir / "metadata.json"

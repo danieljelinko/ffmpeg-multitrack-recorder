@@ -82,3 +82,34 @@ def test_consolidate_creates_dir_when_nothing_matches(make_recordings):
     # Then it creates and returns the id-named dir
     assert rec_dir == recordings / rec_id
     assert rec_dir.is_dir()
+
+
+def test_consolidate_collects_restart_segments_in_order_when_host_restarted_recording(make_recordings):
+    # Given a recording the host stopped and restarted: the recorder wrote {id}, {id}-1, {id}-2 … {id}-10
+    rec_id = "seg-id"
+    recordings = make_recordings({rec_id: ["recording.mka"], **{f"{rec_id}-{n}": ["recording.mka"] for n in (1, 2, 10)}})
+    for n, d in [(0, recordings / rec_id), *[(n, recordings / f"{rec_id}-{n}") for n in (1, 2, 10)]]:
+        (d / "recording.mka").write_text(f"segment {n}")
+
+    # When finalize consolidates
+    rec_dir = consolidate_recording_dir(recordings, rec_id)
+
+    # Then one dir holds every segment, numbered in recording order, and the segment dirs are gone
+    names = sorted(f.name for f in rec_dir.glob("*.mka"))
+    assert rec_dir == recordings / rec_id
+    assert names == ["recording-2.mka", "recording-3.mka", "recording-4.mka", "recording.mka"]
+    assert [(rec_dir / n).read_text() for n in ("recording.mka", "recording-2.mka", "recording-3.mka", "recording-4.mka")] \
+        == ["segment 0", "segment 1", "segment 2", "segment 10"]
+    assert [d.name for d in recordings.iterdir()] == [rec_id]
+
+
+def test_consolidate_keeps_video_and_segments_together_when_video_took_the_id_dir(make_recordings):
+    # Given composite video in {id}, and two audio segments diverted to {id}-1 and {id}-2
+    rec_id = "vid-seg"
+    recordings = make_recordings({rec_id: ["video.webm"], f"{rec_id}-1": ["recording.mka"], f"{rec_id}-2": ["recording.mka"]})
+
+    # When finalize consolidates
+    rec_dir = consolidate_recording_dir(recordings, rec_id)
+
+    # Then the first audio dir holds both segments and the video
+    assert sorted(f.name for f in rec_dir.iterdir()) == ["recording-2.mka", "recording.mka", "video.webm"]

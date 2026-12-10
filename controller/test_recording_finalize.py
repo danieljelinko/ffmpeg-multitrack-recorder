@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import pytest
 
-from recording_finalize import RecordingFinalizer, build_rec_from_meeting_event, wait_for_settled_mka
+from recording_finalize import RecordingFinalizer, build_rec_from_meeting_event, wait_for_settled_mkas
 
 MEETING_ID = "6102444d-fdcc-40a3-a7b2-7179ab8fbf7b"
 
@@ -73,22 +73,59 @@ def test_finalize_names_tracks_dir_and_metadata_when_recorder_left_a_bare_meetin
     assert (meta["room"], meta["meeting_id"]) == ("weekly", MEETING_ID)
 
 
-def test_wait_for_settled_mka_true_when_file_size_stopped_changing(make_recording):
+def test_wait_for_settled_mkas_true_when_file_size_stopped_changing(make_recording):
     # Given a finished recording file
     root = make_recording(MEETING_ID, ["fe0e0ec4-1"])
 
     # When we wait for it to settle
-    settled = wait_for_settled_mka(root / MEETING_ID, timeout=2, interval=0.01)
+    settled = wait_for_settled_mkas(root, MEETING_ID, timeout=2, interval=0.01)
 
     # Then it is reported settled
     assert settled is True
 
 
-def test_wait_for_settled_mka_false_when_meeting_has_no_recording(tmp_path):
+def test_wait_for_settled_mkas_false_when_meeting_has_no_recording(tmp_path):
     # Given a meeting the recorder never wrote a dir for
 
     # When we wait for its recording
-    settled = wait_for_settled_mka(tmp_path / "no-such-meeting", timeout=0.05, interval=0.01)
+    settled = wait_for_settled_mkas(tmp_path, "no-such-meeting", timeout=0.05, interval=0.01)
 
     # Then the wait gives up
     assert settled is False
+
+
+def test_finalize_names_tracks_in_every_segment_when_recording_was_restarted(make_recording):
+    # Given a restart: segment 1 with Alice + Bob, segment 2 with Bob only
+    root = make_recording(MEETING_ID, ["fe0e0ec4-1", "63b70d61-2"])
+    seg2 = root / f"{MEETING_ID}-1"
+    seg2.mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-t", "2", "-i", "sine=frequency=880",
+                    "-metadata:s:0", "title=63b70d61-3", "-c:a", "libopus", str(seg2 / "recording.mka")], check=True)
+    rec = build_rec_from_meeting_event(make_event([{"endpoint_id": "fe0e0ec4", "display_name": "Alice"},
+                                                   {"endpoint_id": "63b70d61", "display_name": "Bob"}]))
+    finalizer = RecordingFinalizer(recordings_dir=str(root), record_video=False, host_uid=None, host_gid=None,
+                                   logger=lambda msg: None)
+
+    # When the recording is finalized
+    finalizer.write_recording_metadata(rec)
+
+    # Then both segments sit in one dir with named tracks, and metadata lists them in order
+    final = root / f"261209_161440_weekly_{MEETING_ID}"
+    assert read_titles(final / "recording.mka") == ["fe0e0ec4 - Alice", "63b70d61 - Bob"]
+    assert read_titles(final / "recording-2.mka") == ["63b70d61 - Bob"]
+    segments = json.loads((final / "metadata.json").read_text())["segments"]
+    assert [s["file"] for s in segments] == ["recording.mka", "recording-2.mka"]
+    assert segments[1]["duration_s"] == pytest.approx(2, abs=0.1)
+
+
+def test_wait_for_settled_mkas_covers_restart_segments(make_recording):
+    # Given a finished first segment and a finished restart segment
+    root = make_recording(MEETING_ID, ["fe0e0ec4-1"])
+    (root / f"{MEETING_ID}-1").mkdir()
+    (root / f"{MEETING_ID}-1" / "recording.mka").write_bytes(b"x" * 10)
+
+    # When we wait for this meeting's recording to settle
+    settled = wait_for_settled_mkas(root, MEETING_ID, timeout=2, interval=0.01)
+
+    # Then it is reported settled
+    assert settled is True
