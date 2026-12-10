@@ -1,0 +1,22 @@
+## Take H — controller health
+PASS  H1 /health status == ok
+PASS  H2 controller runs without an XMPP bot
+## Take R — 2-participant call in room evidence-261209-2316
+PASS  R1 only the 2 participants are in the call, no bot (membersCount 2)
+PASS  R3 the recording is finalized after the meeting ends
+PASS  R4 exactly one new finalized dir named after the room (got ['261209_231623_evidence-261209-2316_f934e59a-9006-469f-8e73-d3c4c41c598e'])
+recording dir: recordings/261209_231623_evidence-261209-2316_f934e59a-9006-469f-8e73-d3c4c41c598e
+PASS  R5 recording.mka exists and is non-empty
+PASS  R6 every audio stream is Opus
+PASS  R7 audio tracks == participants (2 == 2)
+PASS  R8 track titles '<endpoint> - <name>' name the participants ['2db7c8e5 - Alice', 'a4e38630 - Bob']
+PASS  R9.0 track 0 carries audio, not silence (mean_volume -4.9 dB)
+PASS  R9.1 track 1 carries audio, not silence (mean_volume -4.9 dB)
+PASS  R10 metadata.json names both participants
+PASS  R10b every track's endpoint id is in metadata.json participants
+PASS  R11 dir owned by host user (1000:1000)
+## Take M — mixdown to one combined track
+PASS  M1 just mixdown succeeds on host without sudo
+PASS  M2 mixdown.opus has exactly 1 audio stream
+
+0 failure(s)

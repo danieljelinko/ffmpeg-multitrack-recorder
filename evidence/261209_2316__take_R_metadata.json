@@ -1,0 +1,25 @@
+{
+  "meeting_id": "f934e59a-9006-469f-8e73-d3c4c41c598e",
+  "room": "evidence-261209-2316",
+  "started_at": "2026-12-09T23:16:23Z",
+  "ended_at": "2026-12-09T23:16:56.806280+00:00",
+  "record_video": false,
+  "video_recording": false,
+  "video_started_at": null,
+  "participants": {
+    "a4e38630 - Bob": {
+      "endpoint_id": "a4e38630",
+      "display_name": "Bob",
+      "stats_id": "Sonya-gDr",
+      "jid": "evidence-261209-2316@muc.meet.jitsi/a4e38630",
+      "joined_at": "2026-12-09T23:16:31Z"
+    },
+    "2db7c8e5 - Alice": {
+      "endpoint_id": "2db7c8e5",
+      "display_name": "Alice",
+      "stats_id": "Consuelo-lS2",
+      "jid": "evidence-261209-2316@muc.meet.jitsi/2db7c8e5",
+      "joined_at": "2026-12-09T23:16:23Z"
+    }
+  }
+}

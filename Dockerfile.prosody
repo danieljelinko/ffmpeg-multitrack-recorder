@@ -1,0 +1,7 @@
+FROM jitsi/prosody:stable-11031
+
+# Jicofo-driven multitrack recording: flag every room for the recorder, report the
+# participants' names to the controller when the room closes. Enabled per deployment with
+# XMPP_MUC_MODULES=multitrack_autorecord,multitrack_participants (do not mount a volume over
+# /prosody-plugins-custom, or these are hidden).
+COPY prosody/mod_multitrack_autorecord.lua prosody/mod_multitrack_participants.lua /prosody-plugins-custom/
