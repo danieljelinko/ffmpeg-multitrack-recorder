@@ -51,6 +51,18 @@ Not built or not tested here:
 
 The full E2E audio suite (`just test`) ran the same morning: **34 passed in 630 s**.
 
+## Host control and opt-out (Jicofo-driven stack, 2026-12-10)
+
+| Id | Feature | Evidence |
+|---|---|---|
+| C1 | The moderator's menu shows **Stop recording** while the room records | 📷 `261210_1145__take_C_1_host_menu_stop_recording.png` |
+| C2 | **Start recording** offers only our audio recording: "Record audio and video" off, no local recording, no Jibri error | 📷 `261210_1145__take_C_2_start_dialog_audio_only.png` |
+| C3 | Stop then Start gives one folder with `recording.mka` + `recording-2.mka`, named tracks, and `segments` in `metadata.json` | ✅ `261210_1145__take_C_3_segments_metadata.json` (24.1 s + 18.1 s) |
+| O1 | `/norecord` in the chat is rewritten so everyone sees "🔇 … asked not to be recorded…"; the notice tells people how | 📷 `261210_1145__take_O_1_norecord_seen_by_host.png` |
+| O2 | The opted-out person's track and name are gone from the saved recording; only a count remains | ✅ `261210_1145__take_O_2_ffprobe.txt` (`Host` only), `261210_1145__take_O_3_metadata.json` (`opted_out_count: 1`) |
+
+Unit tests: `controller/test_recording_dirs.py` (segment collection), `controller/test_recording_finalize.py` (segments, opt-out, a segment holding only opted-out tracks is removed).
+
 ## Findings
 
 1. **The recorder bot appears to everyone as a muted "Fellow Jitster".** The controller joins the room with the MUC nickname `Recorder`, but it sends no `<nick>` display name in its presence, so Jitsi shows its default name. In a Zulip-started call, people should see plainly that the call is recorded, so this should read "Recorder" or similar. **Filed, not fixed** (`controller/xmpp_client.py`, the MUC join near l.166).
