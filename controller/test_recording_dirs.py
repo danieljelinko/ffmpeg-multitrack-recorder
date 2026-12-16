@@ -13,6 +13,9 @@ import pytest
 from recording_dirs import consolidate_recording_dir
 
 
+def has_bytes(mka: Path) -> bool: return mka.stat().st_size > 0  # stand-in for the ffprobe check: an empty file is a header-only MKA
+
+
 @pytest.fixture
 def make_recordings(tmp_path: Path) -> Callable[..., Path]:
     "Factory: build a recordings/ parent with named subdirs holding given files."
@@ -37,7 +40,7 @@ def test_consolidate_merges_video_into_mka_dir_when_recorder_split_them(make_rec
     })
 
     # When finalize consolidates the dir for the recorder id
-    rec_dir = consolidate_recording_dir(recordings, rec_id)
+    rec_dir = consolidate_recording_dir(recordings, rec_id, has_audio=has_bytes)
 
     # Then one dir holds BOTH artifacts and the emptied video-only sibling is gone
     assert (rec_dir / "recording.mka").exists()
@@ -51,7 +54,7 @@ def test_consolidate_returns_unified_dir_when_audio_won_the_race(make_recordings
     recordings = make_recordings({rec_id: ["recording.mka", "video.webm"]})
 
     # When we consolidate
-    rec_dir = consolidate_recording_dir(recordings, rec_id)
+    rec_dir = consolidate_recording_dir(recordings, rec_id, has_audio=has_bytes)
 
     # Then it is that single dir, untouched
     assert rec_dir == recordings / rec_id
@@ -65,7 +68,7 @@ def test_consolidate_falls_back_to_mka_dir_when_id_dir_absent(make_recordings):
     recordings = make_recordings({mka_dir_name: ["recording.mka"]})
 
     # When we resolve with an id that has no matching dir
-    rec_dir = consolidate_recording_dir(recordings, "no-such-id")
+    rec_dir = consolidate_recording_dir(recordings, "no-such-id", has_audio=has_bytes)
 
     # Then the fallback picks the most-recent MKA-bearing dir
     assert rec_dir == recordings / mka_dir_name
@@ -77,7 +80,7 @@ def test_consolidate_creates_dir_when_nothing_matches(make_recordings):
     rec_id = "brand-new-id"
 
     # When we consolidate with an id that matches nothing
-    rec_dir = consolidate_recording_dir(recordings, rec_id)
+    rec_dir = consolidate_recording_dir(recordings, rec_id, has_audio=has_bytes)
 
     # Then it creates and returns the id-named dir
     assert rec_dir == recordings / rec_id
@@ -92,7 +95,7 @@ def test_consolidate_collects_restart_segments_in_order_when_host_restarted_reco
         (d / "recording.mka").write_text(f"segment {n}")
 
     # When finalize consolidates
-    rec_dir = consolidate_recording_dir(recordings, rec_id)
+    rec_dir = consolidate_recording_dir(recordings, rec_id, has_audio=has_bytes)
 
     # Then one dir holds every segment, numbered in recording order, and the segment dirs are gone
     names = sorted(f.name for f in rec_dir.glob("*.mka"))
@@ -109,7 +112,25 @@ def test_consolidate_keeps_video_and_segments_together_when_video_took_the_id_di
     recordings = make_recordings({rec_id: ["video.webm"], f"{rec_id}-1": ["recording.mka"], f"{rec_id}-2": ["recording.mka"]})
 
     # When finalize consolidates
-    rec_dir = consolidate_recording_dir(recordings, rec_id)
+    rec_dir = consolidate_recording_dir(recordings, rec_id, has_audio=has_bytes)
 
     # Then the first audio dir holds both segments and the video
     assert sorted(f.name for f in rec_dir.iterdir()) == ["recording-2.mka", "recording.mka", "video.webm"]
+
+
+def test_consolidate_drops_header_only_mka_when_restart_left_an_empty_session(make_recordings):
+    # Given the layout of the 2026-12-15 call: {id} with segment 1, {id}-1 with a header-only MKA (no audio packets),
+    # {id}-2 with segment 2 (the restart opened two recorder sessions at the same second)
+    rec_id = "87b074a4-fb38-49b2-bd6b-de7e5017b3ec"
+    recordings = make_recordings({rec_id: ["recording.mka"], f"{rec_id}-1": ["recording.mka"], f"{rec_id}-2": ["recording.mka"]})
+    (recordings / rec_id / "recording.mka").write_text("segment 1")
+    (recordings / f"{rec_id}-1" / "recording.mka").write_bytes(b"")
+    (recordings / f"{rec_id}-2" / "recording.mka").write_text("segment 2")
+
+    # When finalize consolidates
+    rec_dir = consolidate_recording_dir(recordings, rec_id, has_audio=has_bytes)
+
+    # Then the header-only MKA is not a segment: segment 2 becomes recording-2.mka and both stray dirs are gone
+    assert sorted(f.name for f in rec_dir.iterdir()) == ["recording-2.mka", "recording.mka"]
+    assert (rec_dir / "recording-2.mka").read_text() == "segment 2"
+    assert [d.name for d in recordings.iterdir()] == [rec_id]

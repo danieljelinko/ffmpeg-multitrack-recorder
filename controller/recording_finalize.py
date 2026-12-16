@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 from fs_ownership import chown_tree_to_host
-from recording_dirs import consolidate_recording_dir
+from recording_dirs import consolidate_recording_dir, part_number
 
 
 def build_rec_from_meeting_event(event: dict[str, Any]) -> dict[str, Any]:  # Prosody's meeting-ended payload
@@ -39,7 +39,11 @@ def wait_for_settled_mkas(recordings_dir: Path,  # parent of the recorder's per-
     return False
 
 
-def part_number(mka: Path) -> int: return int(mka.stem.removeprefix("recording-")) if mka.stem.startswith("recording-") else 1
+def mka_has_audio(mka: Path) -> bool:
+    "True if the MKA holds at least one audio packet (a recorder session that never got audio leaves only the header)."
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "packet=pts",
+                            "-read_intervals", "%+#1", "-of", "csv=p=0", str(mka)], capture_output=True, text=True, timeout=10, check=False)
+    return probe.returncode == 0 and bool(probe.stdout.strip())
 
 
 def list_segments(rec_dir: Path) -> list[dict[str, Any]]:  # dir holding recording.mka, recording-2.mka…
@@ -175,7 +179,7 @@ class RecordingFinalizer:
 
         # Consolidate the split audio/video dirs into one (the recorder diverts the
         # MKA to {id}-1 when the video recorder already created {id} — see recording_dirs).
-        rec_dir = consolidate_recording_dir(Path(self.recordings_dir), recorder_dir_id)
+        rec_dir = consolidate_recording_dir(Path(self.recordings_dir), recorder_dir_id, has_audio=mka_has_audio)
         segments = list_segments(rec_dir)  # >1 when the host stopped and restarted recording
 
         # Post-process MKA: rename tracks to "endpoint_id - display_name", drop opted-out tracks

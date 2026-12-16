@@ -89,6 +89,12 @@ ffprobe DIR:
 mixdown DIR FORMAT="opus":
     ./scripts/mixdown.sh "{{DIR}}" "{{FORMAT}}"
 
+# Fold leftover restart dirs ({id}-N) into a finalized recording:  just repair-segments recordings/<dir> [--check|--apply]
+# --check (default) is read-only. On the box run it in the controller container (root, HOST_UID):
+#   docker compose … exec controller python recording_repair.py /recordings/<dir> --check
+repair-segments DIR MODE="--check":
+    tests/.venv/bin/python controller/recording_repair.py "{{DIR}}" {{MODE}}
+
 # Merge audio + composite video for a recording dir:  just merge recordings/<dir>
 merge DIR:
     ./scripts/merge-av.sh "{{DIR}}"

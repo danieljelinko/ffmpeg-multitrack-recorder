@@ -8,32 +8,32 @@ dirs. The same diversion numbers restart segments: when the host stops and resta
 recording, each new session for the meeting lands in the next `{id}-N/`. This resolves
 them to ONE dir (the first holding an MKA), renames later segments `recording-2.mka`,
 `recording-3.mka`… in recording order and moves them and the video in, so finalize
-operates on a single dir. Kept dep-free so it stays
-unit-testable without the controller stack.
+operates on a single dir. A restart can also open a session that never gets audio (a
+header-only MKA): that is not a segment and is deleted. Kept dep-free (the audio check is
+passed in) so it stays unit-testable without the controller stack.
 """
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 
 def _has_mka(d: Path) -> bool: return bool(list(d.glob("*.mka")))
 
 
-def consolidate_recording_dir(recordings_dir: Path,  # parent holding per-recording subdirs
-                              dir_id: str) -> Path:   # id the audio recorder used for its dir
-    "Return the single dir holding this recording; merge a split {id}/{id}-N pair, else fall back to the newest MKA dir, else create {id}."
-    subdirs = [d for d in recordings_dir.iterdir() if d.is_dir()] if recordings_dir.exists() else []
-    related = sorted([d for d in subdirs if _suffix(d.name, dir_id) is not None], key=lambda d: _suffix(d.name, dir_id))
+def part_number(mka: Path) -> int: return int(mka.stem.removeprefix("recording-")) if mka.stem.startswith("recording-") else 1
 
-    canonical = next((d for d in related if _has_mka(d)), None)  # the MKA dir among {dir_id}*
+
+def consolidate_recording_dir(recordings_dir: Path,                 # parent holding per-recording subdirs
+                              dir_id: str,                          # id the audio recorder used for its dir
+                              has_audio: Callable[[Path], bool]) -> Path:  # True if an MKA holds audio packets
+    "Return the single dir holding this recording; merge a split {id}/{id}-N set, else fall back to the newest MKA dir, else create {id}."
+    subdirs = [d for d in recordings_dir.iterdir() if d.is_dir()] if recordings_dir.exists() else []
+    related = sorted([d for d in subdirs if segment_suffix(d.name, dir_id) is not None], key=lambda d: segment_suffix(d.name, dir_id))
+
+    with_audio = [d for d in related if any(has_audio(m) for m in d.glob("*.mka"))]
+    canonical = with_audio[0] if with_audio else next((d for d in related if _has_mka(d)), None)  # the MKA dir among {dir_id}*
     if canonical is not None:
-        part = 1
-        for sib in related:                                      # later MKA dirs are restart segments
-            if sib == canonical or not _has_mka(sib): continue
-            part += 1
-            os.replace(sib / "recording.mka", sib / f"recording-{part}.mka")
-        for sib in related:                                      # pull segments, video.webm (etc.) in
-            if sib == canonical: continue
-            _merge_dir_into(sib, canonical)
+        fold_segment_dirs(canonical, [d for d in related if d != canonical], has_audio)
         return canonical
 
     newest_mka = sorted([d for d in subdirs if _has_mka(d)], key=lambda d: d.stat().st_mtime, reverse=True)
@@ -45,11 +45,27 @@ def consolidate_recording_dir(recordings_dir: Path,  # parent holding per-record
     return candidate
 
 
-def _suffix(name: str, dir_id: str) -> int | None:
+def segment_suffix(name: str, dir_id: str) -> int | None:
     "0 for `{dir_id}`, N for the recorder's collision dir `{dir_id}-N`, None for any other dir."
     if name == dir_id: return 0
     rest = name.removeprefix(f"{dir_id}-")
     return int(rest) if rest != name and rest.isdigit() else None
+
+
+def fold_segment_dirs(canonical: Path,                       # dir that keeps the recording
+                      siblings: list[Path],                  # restart-segment dirs, in recording order
+                      has_audio: Callable[[Path], bool]) -> list[Path]:  # True if an MKA holds audio packets
+    "Move each sibling's `recording.mka` into `canonical` as the next `recording-N.mka`, delete header-only ones, merge other files in; return the moved segments."
+    part, moved = max((part_number(m) for m in canonical.glob("recording*.mka")), default=0), []
+    for sib in siblings:
+        mka = sib / "recording.mka"
+        if mka.exists() and not has_audio(mka): mka.unlink()  # a session that never got audio is not a segment
+        elif mka.exists():
+            part += 1
+            moved.append(canonical / f"recording-{part}.mka")
+            os.replace(mka, moved[-1])
+        _merge_dir_into(sib, canonical)                        # video.webm (etc.) in; the emptied dir goes
+    return moved
 
 
 def _merge_dir_into(src: Path, dst: Path) -> None:
