@@ -9,7 +9,7 @@
 ## 1. Full filename anatomy
 
 ```
-YYMMDD_HHMM__base_name[.4h][.lXX][.rNNNDPI].md
+YYMMDD_HHMM__base_name[.4h][.lXX][.oXX][.sRAW][.rNNNDPI].md
          ^^
          double underscore separates timestamp from base name
 ```
@@ -21,6 +21,8 @@ YYMMDD_HHMM__base_name[.4h][.lXX][.rNNNDPI].md
 | `base_name` | Required | Short descriptive name, lowercase, single underscores |
 | `.4h` | Optional | Audience extension: "for humans" (see §2) |
 | `.lXX` | Optional | Language extension (see §3) |
+| `.oXX` | Optional | Origin qualifier: who wrote the text (see §3c) |
+| `.sRAW` | Optional | Status marker: not yet reviewed by the owner (see §3d) |
 | `.rNNNDPI` | Optional | Resolution qualifier for downsampled binary docs (see §3b) |
 | `.md` / `.pdf` / … | Required | Always last |
 
@@ -104,19 +106,63 @@ The `pdf-compress` skill (`~/.claude/skills/pdf-compress/`) automates this.
 
 ---
 
+## 3c. Origin extension — `.oXX`
+
+Says **who wrote the text**, for documents where that matters to the reader (slides, translations, anything presented or sent). The `o` prefix keeps it apart from the language code: `.lHU` is Hungarian, `.oHM` is human.
+
+| Extension | Meaning |
+|---|---|
+| *(none)* | Not stated |
+| `.oHM` | Written by the owner (a human) |
+| `.oMT` | Machine translation of a human-written text |
+| `.oAI` | Written by an AI with no human source text |
+
+Rules:
+- Sits **after** `.lXX`: `slides.4h.lEN.oMT.md`.
+- Origin does **not** change when the text is checked. How far a text has got (reviewed, delivered) is its **status**: see §3d.
+- Rename to `.oHM` only when the owner has rewritten the text in substance.
+- With an origin qualifier, every language version is an equal file; a plain `name.md` may be a link to the version last revised.
+
+## 3d. Status — `status:` in the file, `.sRAW` in the name
+
+Says **how far a text has got**, for documents meant for people (`.4h`): slides, reports for stakeholders, articles, letters. Agent working notes (plans, progress files, reviews, handoffs) carry no status.
+
+The status lives **inside the file**, in its header (per slide for slide decks; a slide without its own line takes the file's):
+
+| `status:` | Meaning |
+|---|---|
+| `raw` | Nobody has reviewed it |
+| `reviewed` | The owner has read it and accepts the content |
+| `delivered` | It reached its audience: a talk given, a report sent, a page published |
+
+`status_at: "<where> <date>"` says where and when it was delivered (e.g. `"LACSF 2026-09-07"`, `"to Anna 2026-11-20"`).
+
+The **name** carries one marker only: `.sRAW` when at least one part of the file is still `raw`. It warns in any file list that the text must not be presented or sent yet.
+
+Rules:
+- Sits **after** `.oXX` and before `.rNNNDPI`: `slides.4h.lEN.oMT.sRAW.md`.
+- No marker means everything in the file is at least `reviewed`.
+- When the last raw part is reviewed, drop the marker: one rename in the file's life. Update what imports or links the file in the same change.
+- `reviewed` and `delivered` never go in the name: they change too often, and `delivered` needs a place and a date.
+- The `s` prefix is reserved for status; other values (`.sXXX`) need a rule here first.
+
+---
+
 ## 4. Combination rules
 
 ```
 name.md                   = ground truth (no audience, no language qualifier)
 name.4h.md                = human-readable, same language as ground truth (rare)
 name.4h.lXX.md            = human-readable, translated to language XX
+name.4h.lXX.oMT.md        = machine translation to language XX (origin stated)
+name.4h.lXX.oMT.sRAW.md   = same, not yet reviewed by the owner
 name.lXX.pdf              = exported/translated PDF (binary)
 name.lXX.r150DPI.pdf      = downsampled PDF derived from name.lXX.pdf
 ```
 
-**Order is fixed:** timestamp + `__` → base name → `.4h` → `.lXX` → `.rNNNDPI` → extension
+**Order is fixed:** timestamp + `__` → base name → `.4h` → `.lXX` → `.oXX` → `.sRAW` → `.rNNNDPI` → extension
 
-Never: `name.lHU.4h.md` ✗ — language always last among text qualifiers.
+Never: `name.lHU.4h.md` ✗ — `.4h` always comes before the language.
 Never: `name.r150DPI.lFR.pdf` ✗ — resolution always last before extension.
 
 ---

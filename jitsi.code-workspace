@@ -1,10 +1,10 @@
 {
 	"folders": [
 		{
-			"path": "../../archived/jitsi"
+			"path": "."
 		},
 		{
-			"path": "."
+			"path": "../../archived/jitsi"
 		}
 	],
 	"settings": {}
