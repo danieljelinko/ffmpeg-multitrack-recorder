@@ -42,7 +42,7 @@ def wait_for_settled_mkas(recordings_dir: Path,  # parent of the recorder's per-
 def mka_has_audio(mka: Path) -> bool:
     "True if the MKA holds at least one audio packet (a recorder session that never got audio leaves only the header)."
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "packet=pts",
-                            "-read_intervals", "%+#1", "-of", "csv=p=0", str(mka)], capture_output=True, text=True, timeout=10)
+                            "-read_intervals", "%+#1", "-of", "csv=p=0", str(mka)], capture_output=True, text=True, timeout=10, check=False)
     return probe.returncode == 0 and bool(probe.stdout.strip())
 
 

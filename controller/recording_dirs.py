@@ -28,7 +28,7 @@ def consolidate_recording_dir(recordings_dir: Path,                 # parent hol
                               has_audio: Callable[[Path], bool]) -> Path:  # True if an MKA holds audio packets
     "Return the single dir holding this recording; merge a split {id}/{id}-N set, else fall back to the newest MKA dir, else create {id}."
     subdirs = [d for d in recordings_dir.iterdir() if d.is_dir()] if recordings_dir.exists() else []
-    related = sorted([d for d in subdirs if _suffix(d.name, dir_id) is not None], key=lambda d: _suffix(d.name, dir_id))
+    related = sorted([d for d in subdirs if segment_suffix(d.name, dir_id) is not None], key=lambda d: segment_suffix(d.name, dir_id))
 
     with_audio = [d for d in related if any(has_audio(m) for m in d.glob("*.mka"))]
     canonical = with_audio[0] if with_audio else next((d for d in related if _has_mka(d)), None)  # the MKA dir among {dir_id}*
@@ -45,7 +45,7 @@ def consolidate_recording_dir(recordings_dir: Path,                 # parent hol
     return candidate
 
 
-def _suffix(name: str, dir_id: str) -> int | None:
+def segment_suffix(name: str, dir_id: str) -> int | None:
     "0 for `{dir_id}`, N for the recorder's collision dir `{dir_id}-N`, None for any other dir."
     if name == dir_id: return 0
     rest = name.removeprefix(f"{dir_id}-")
