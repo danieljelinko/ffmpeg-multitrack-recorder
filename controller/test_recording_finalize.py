@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import pytest
 
-from recording_finalize import RecordingFinalizer, build_rec_from_meeting_event, wait_for_settled_mkas
+from recording_finalize import RecordingFinalizer, build_rec_from_meeting_event, mka_has_audio, wait_for_settled_mkas
 
 MEETING_ID = "6102444d-fdcc-40a3-a7b2-7179ab8fbf7b"
 
@@ -25,6 +25,14 @@ def make_recording(tmp_path: Path) -> Callable[..., Path]:
         subprocess.run(cmd + ["-c:a", "libopus", str(root / meeting_id / "recording.mka")], check=True)
         return root
     return _build
+
+
+def write_header_only_mka(path: Path, title: str) -> Path:
+    "An MKA with a track header and no audio packet, as a recorder session that never got audio leaves it."
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-frames:a", "0",
+                    "-metadata:s:0", f"title={title}", "-c:a", "libopus", str(path)], check=True)
+    return path
 
 
 def make_event(participants: list[dict]) -> dict:
@@ -181,3 +189,45 @@ def test_finalize_removes_segment_when_only_opted_out_people_spoke_in_it(make_re
     final = root / f"261209_161440_weekly_{MEETING_ID}"
     assert sorted(f.name for f in final.glob("*.mka")) == ["recording.mka"]
     assert [s["file"] for s in json.loads((final / "metadata.json").read_text())["segments"]] == ["recording.mka"]
+
+
+def test_mka_has_audio_false_when_mka_is_header_only(tmp_path):
+    # Given an MKA with a track header and no audio packet
+    mka = write_header_only_mka(tmp_path / "recording.mka", "fe0e0ec4-1")
+
+    # When we check it for audio
+    found = mka_has_audio(mka)
+
+    # Then it holds none
+    assert found is False
+
+
+def test_mka_has_audio_true_when_mka_holds_packets(make_recording):
+    # Given a 1 s recording
+    root = make_recording(MEETING_ID, ["fe0e0ec4-1"])
+
+    # When we check it for audio
+    found = mka_has_audio(root / MEETING_ID / "recording.mka")
+
+    # Then it holds some
+    assert found is True
+
+
+def test_finalize_lists_two_segments_when_restart_left_a_header_only_session(make_recording):
+    # Given the 2026-12-15 layout: segment 1 in {id}, a header-only MKA in {id}-1, segment 2 in {id}-2
+    root = make_recording(MEETING_ID, ["fe0e0ec4-1", "63b70d61-2"])
+    write_header_only_mka(root / f"{MEETING_ID}-1" / "recording.mka", "fe0e0ec4-3")
+    make_recording(f"{MEETING_ID}-2", ["fe0e0ec4-4", "63b70d61-5"])
+    rec = build_rec_from_meeting_event(make_event([{"endpoint_id": "fe0e0ec4", "display_name": "Alice"},
+                                                   {"endpoint_id": "63b70d61", "display_name": "Bob"}]))
+    finalizer = RecordingFinalizer(recordings_dir=str(root), record_video=False, host_uid=None, host_gid=None,
+                                   logger=lambda msg: None)
+
+    # When the recording is finalized
+    finalizer.write_recording_metadata(rec)
+
+    # Then one dir holds two named segments, metadata lists exactly those, and no stray dir is left
+    final = root / f"261209_161440_weekly_{MEETING_ID}"
+    assert read_titles(final / "recording-2.mka") == ["fe0e0ec4 - Alice", "63b70d61 - Bob"]
+    assert [s["file"] for s in json.loads((final / "metadata.json").read_text())["segments"]] == ["recording.mka", "recording-2.mka"]
+    assert [d.name for d in root.iterdir()] == [final.name]
